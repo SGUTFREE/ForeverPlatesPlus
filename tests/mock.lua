@@ -126,8 +126,25 @@ function FrameMethods:RegisterEvent(e) assert(KNOWN_EVENTS[e] ~= false, "unknown
 function FrameMethods:RegisterUnitEvent(e, ...) self.events[e] = true; self.unitEventUnits = { ... } end
 function FrameMethods:UnregisterEvent(e) self.events[e] = nil end
 function FrameMethods:SetScript(name, fn) self.scripts[name] = fn end
-function FrameMethods:Show() self.shown = true end
-function FrameMethods:Hide() self.shown = false end
+function FrameMethods:HookScript(name, fn)
+	local original = self.scripts[name]
+	self.scripts[name] = function(...)
+		if original then original(...) end
+		fn(...)
+	end
+end
+function FrameMethods:Show()
+	if not self.shown then
+		self.shown = true
+		if self.scripts.OnShow then self.scripts.OnShow(self) end
+	end
+end
+function FrameMethods:Hide()
+	if self.shown then
+		self.shown = false
+		if self.scripts.OnHide then self.scripts.OnHide(self) end
+	end
+end
 function FrameMethods:IsShown() return self.shown end
 function FrameMethods:SetShown(v) self.shown = v and true or false end
 function FrameMethods:GetFrameLevel() return self.level or 1 end
@@ -178,7 +195,11 @@ function FrameMethods:SetStatusBarTexture(t) self.barTexture = NewObject("Textur
 function FrameMethods:GetStatusBarTexture() return self.barTexture end
 function FrameMethods:SetMinMaxValues(a, b) self.min, self.max = a, b end
 function FrameMethods:GetValue() return self.value end
-function FrameMethods:SetText(t) self.text = t end
+function FrameMethods:SetText(t)
+	self.text = t
+	if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end
+end
+function FrameMethods:GetText() return self.text or "" end
 -- like the game: secret arguments are allowed and make the text secret
 function FrameMethods:SetFormattedText(fmt, ...)
 	for i = 1, select("#", ...) do
@@ -250,6 +271,27 @@ function CreateFrame(kind, name, parent, template)
 	f.template = template
 	f.name = name
 	if kind == "AuraContainer" then f.groups = {} end
+	if template == "SettingsListTemplate" then
+		parent.list = f
+		f.Header = NewObject("Frame", f)
+		f.Header.Title = f.Header:CreateFontString()
+		f.Header.DefaultsButton = NewObject("Button", f.Header)
+		f.ScrollBox = NewObject("Frame", f)
+		function f:Display(rows)
+			self.rows = rows
+			self.visibleRows = {}
+			for _, row in ipairs(rows) do
+				if row:ShouldShow() then table.insert(self.visibleRows, row) end
+			end
+		end
+		function f:RepairDisplay(layout)
+			assert(rawequal(self.rows, layout:GetInitializers()), "wrong layout for existing rows")
+			self:Display(self.rows)
+		end
+	elseif template == "SearchBoxTemplate" then
+		parent.search = f
+		f.Instructions = f:CreateFontString()
+	end
 	table.insert(ALL_FRAMES, f)
 	return f
 end
@@ -494,21 +536,28 @@ end
 
 SETTINGS = {}
 Settings = { VarType = { Boolean = "boolean", String = "string", Number = "number" } }
-function Settings.RegisterVerticalLayoutCategory(name)
-	local cat = { name = name, GetID = function() return 42 end }
-	local lay = { inits = {}, AddInitializer = function(self, i) table.insert(self.inits, i) end }
-	SETTINGS.category, SETTINGS.layout = cat, lay
-	return cat, lay
-end
 SETTINGS.pages = {}
-function Settings.RegisterVerticalLayoutSubcategory(parent, name)
+SETTINGS.layouts = {}
+function CreateVerticalLayout()
+	local lay = { inits = {} }
+	function lay:AddInitializer(init) table.insert(self.inits, init) end
+	function lay:GetInitializers() return self.inits end
+	SETTINGS.lastPrivateLayout = lay
+	return lay
+end
+function Settings.RegisterCanvasLayoutCategory(frame, name)
+	local cat = { name = name, canvas = frame, GetID = function() return 42 end }
+	SETTINGS.category, SETTINGS.layout = cat, SETTINGS.lastPrivateLayout
+	SETTINGS.layouts[name] = SETTINGS.layout
+	return cat
+end
+function Settings.RegisterCanvasLayoutSubcategory(parent, frame, name)
 	assert(parent and parent.GetID, "subcategory needs the main category")
-	local cat = { name = name, parent = parent, GetID = function() return 100 + #SETTINGS.pages end }
-	local lay = { inits = {}, AddInitializer = function(self, i) table.insert(self.inits, i) end }
+	local id = 100 + #SETTINGS.pages
+	local cat = { name = name, canvas = frame, parent = parent, GetID = function() return id end }
 	table.insert(SETTINGS.pages, name)
-	SETTINGS.layouts = SETTINGS.layouts or {}
-	SETTINGS.layouts[name] = lay
-	return cat, lay
+	SETTINGS.layouts[name] = SETTINGS.lastPrivateLayout
+	return cat
 end
 function Settings.RegisterProxySetting(cat, variable, varType, name, default, get, set)
 	assert(type(variable) == "string")
@@ -535,10 +584,10 @@ local function NewInitializer(s)
 	s.init = init
 	return init
 end
-function Settings.CreateCheckbox(cat, s) s.control = "checkbox"; return NewInitializer(s) end
-function Settings.CreateSlider(cat, s, options) s.control = "slider"; s.options = options; return NewInitializer(s) end
-function Settings.CreateDropdown(cat, s, getOptions) s.control = "dropdown"; s.getOptions = getOptions; return NewInitializer(s) end
-function Settings.CreateColorSwatch(cat, s) s.control = "color"; return NewInitializer(s) end
+function Settings.CreateCheckboxInitializer(s) s.control = "checkbox"; return NewInitializer(s) end
+function Settings.CreateSliderInitializer(s, options) s.control = "slider"; s.options = options; return NewInitializer(s) end
+function Settings.CreateDropdownInitializer(s, getOptions) s.control = "dropdown"; s.getOptions = getOptions; return NewInitializer(s) end
+function Settings.CreateColorSwatchInitializer(s) s.control = "color"; return NewInitializer(s) end
 function Settings.CreateSliderOptions(min, max, step)
 	return { min = min, max = max, step = step, SetLabelFormatter = function(self, t, f) self.formatter = f end }
 end
@@ -565,7 +614,9 @@ end
 if DESCRIPTIONS_AVAILABLE then
 	SettingsListSectionHeaderMixin = { Init = function(self, initializer) self.headerInit = initializer end }
 	function Settings.CreateElementInitializer(template, data)
-		return { template = template, data = data, GetName = function(self) return self.data.name end }
+		local initializer = { template = template, data = data, GetName = function(self) return self.data.name end }
+		AddShown(initializer)
+		return initializer
 	end
 	local getTemplateInfo = C_XMLUtil.GetTemplateInfo
 	C_XMLUtil.GetTemplateInfo = function(name)
@@ -574,9 +625,9 @@ if DESCRIPTIONS_AVAILABLE then
 	end
 end
 function CreateSettingsButtonInitializer(name, text, click, tt, tags)
-	assert(tags ~= nil)
-	local init = { button = name, click = click, shown = {} }
-	function init:AddShownPredicate(fn) table.insert(self.shown, fn) end
+	assert(tags == false, "the button should not add tags for Blizzard's search")
+	local init = { button = name, click = click }
+	AddShown(init)
 	return init
 end
 SETTINGS.buttons = {}

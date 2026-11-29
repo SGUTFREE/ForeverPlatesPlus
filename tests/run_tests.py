@@ -107,6 +107,32 @@ preset_setting = S["FOREVERPLATESPLUS_PROFILE_PRESET"]
 check(preset_setting is not None and preset_setting.default == "auto", "preset dropdown default is auto")
 check(S["FOREVERPLATESPLUS_NATIVE_LOSFADE"] is not None, "LOS slider shown when client has the CVar")
 
+# Blizzard's search walks only vertical categories. The addon draws and searches
+# its conditional rows in its own canvas, including when a result changes visibility.
+canvas = S.category.canvas
+canvas.Show(canvas)
+settings_list = canvas.list
+search_box = settings_list.Header.search
+def visible_settings():
+    return {row.setting.variable for row in settings_list.visibleRows.values() if row.setting is not None}
+check(preset_setting.variable in visible_settings(), "main canvas displays the addon settings")
+search_box.SetText(search_box, "ПУЛЬСИРОВАТЬ")
+pulse = S["FOREVERPLATESPLUS_THREAT_WARNPULSE"].variable
+check(visible_settings() == {pulse}, "addon search finds a setting on another page in uppercase Russian")
+ns.Set("threat.warn", False)
+G.RunTimers()
+check(not visible_settings() and settings_list.visibleRows[1].header == ns.L.SETTINGS_SEARCH_EMPTY,
+      "result hidden by its category switch disappears without touching Blizzard's search")
+ns.Set("threat.warn", True)
+G.RunTimers()
+check(visible_settings() == {pulse}, "re-enabling the category brings the matching result back")
+search_box.SetText(search_box, "")
+check(preset_setting.variable in visible_settings() and pulse not in visible_settings(),
+      "clearing the addon search restores the open page")
+ns.ResetOverrides()
+G.RunTimers()
+canvas.Hide(canvas)
+
 # nameplates
 L.execute('UNITS.nameplate1 = { canAttack = true, isPlayer = false, isFriend = false, maxHealth = 1200 }')
 L.execute('UNITS.nameplate2 = { canAttack = true, isPlayer = true, isFriend = false, maxHealth = 100 }')

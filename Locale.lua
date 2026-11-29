@@ -12,6 +12,8 @@ end
 
 T("ADDON", "ForeverPlatesPlus", "ForeverPlatesPlus")
 T("LOADED", "загружен. Настройки: /fpl", "loaded. Settings: /fpl")
+T("SETTINGS_SEARCH", "Поиск в ForeverPlatesPlus", "Search ForeverPlatesPlus")
+T("SETTINGS_SEARCH_EMPTY", "Настройки не найдены", "No matching settings")
 T("PRESET", "Пресет", "Preset")
 T("PRESET_TT", "База подходит всем. «Авто» берёт пресет вашего класса, если он есть.", "Base suits everyone. Auto uses your class preset when one exists.")
 T("PRESET_AUTO", "Авто (по классу)", "Auto (by class)")

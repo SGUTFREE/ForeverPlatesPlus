@@ -1,21 +1,9 @@
-## 0.14.0
+## 0.14.1
 
 **English**
 
-- Settings are split into pages: **Enemy**, **Friendly**, **Friendly pet**, **Buffs & debuffs**, **Aggro**, **Casts**, **Frames**. The first line of each page turns it on or off: off means the addon leaves that part exactly as the game draws it.
-- Each page: **Main** on top, then a sketch where you click a part to adjust it.
-- **My presets** on the main page: save your settings under a name and apply them on any character of your account.
-- **Aggro** has its own page: the early warning glow above the enemy's bar, its threshold, a new **Pulse** option and a picture of what it looks like.
-- Friendly pets' names follow the friendly names' color by default. Enemy players' pets take their owner's class color with **Class color (players and their pets)**.
-- The owner line under a pet shows the whole name, surname included.
-- After updating, restart the game fully (not just /reload): the addon has a new saved variable for your presets.
+- Fixed a Blizzard “interface action blocked” error that could appear while using the game's settings search. Open the addon's settings with `/fpl` and use **Search ForeverPlatesPlus** to find options across all of its pages.
 
 **Русский**
 
-- Настройки разложены по страницам: **«Враг»**, **«Союзник»**, **«Питомец союзника»**, **«Баффы и дебаффы»**, **«Агро»**, **«Каст»**, **«Фреймы»**. Первая строка каждой страницы — её включение: выключено — аддон эту часть не трогает, всё как в игре.
-- На каждой странице: сверху **«Основное»**, ниже схема — нажмите на часть, чтобы её настроить.
-- **«Мои пресеты»** на главной: сохраните свои настройки под именем и примените на любом персонаже аккаунта.
-- У **агро** своя страница: свечение-предупреждение над полосой врага, порог, новая галочка **«Пульсировать»** и картинка, как это выглядит.
-- Имена питомцев союзников по умолчанию в цвет имён союзников. Питомцы вражеских игроков при цвете **«Цвет класса (игроки и их питомцы)»** — в цвет класса хозяина.
-- Подпись хозяина под питомцем — имя целиком, с фамилией.
-- После обновления перезапустите игру полностью (не /reload): у аддона новая сохранённая переменная для пресетов.
+- Исправлена ошибка блокировки интерфейсной операции Blizzard, которая могла появляться при поиске в настройках игры. Откройте настройки аддона командой `/fpl` и воспользуйтесь полем **«Поиск в ForeverPlatesPlus»** для поиска по всем его страницам.

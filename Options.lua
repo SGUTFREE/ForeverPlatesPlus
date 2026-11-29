@@ -7,12 +7,13 @@ local L = ns.L
 -- Враг, Союзник, Питомец союзника. Each starts with a sketch of that nameplate; clicking a part of it
 -- (or picking it in the list under the sketch) leaves on the page only that part's settings: whether to
 -- show it, its colour, size, opacity, place and its own options. The game's settings list hides and
--- shows them by itself (shown predicates are re-checked whenever a setting changes).
+-- shows them in the addon's own list when a setting changes.
 local M = ns.RegisterModule("Options", {})
 
 local mainCategory
 local category, layout -- the page being built
 local settings = {} -- every registered setting, refreshed when values change outside the panel
+local pages, visiblePage = {}, nil
 local pageKind, partKey -- the part being built: its controls show only while it is selected
 local partKeys = {} -- kind -> part -> setting keys (for "reset this part")
 local partLabels = {} -- kind -> part -> label
@@ -40,6 +41,126 @@ end
 local function Signed(value)
 	value = math.floor(value + 0.5)
 	return value > 0 and ("+" .. value) or tostring(value)
+end
+
+-- Blizzard's global search evaluates the shown predicates of every registered
+-- vertical layout directly. Keep our rows in a private list inside each canvas.
+local function SearchText(text)
+	-- Lua's lower() acts on bytes, which can corrupt UTF-8 on localized clients.
+	text = text:gsub("[A-Z]", function(letter)
+		return string.char(letter:byte() + 32)
+	end)
+	return (text:gsub("\208[\129\144-\175]", function(letter)
+		local byte = letter:byte(2)
+		if byte == 129 then return "ё" end
+		if byte < 160 then return string.char(208, byte + 32) end
+		return string.char(209, byte - 32)
+	end))
+end
+
+local function PageRows(page)
+	local query = SearchText(strtrim(page.search:GetText() or ""))
+	if query == "" then
+		return page.layout:GetInitializers()
+	end
+	local results = {}
+	for _, candidate in ipairs(pages) do
+		local headingAdded = false
+		for _, initializer in ipairs(candidate.layout:GetInitializers()) do
+			local label = candidate.searchLabels[initializer]
+			if label and label:find(query, 1, true) and initializer:ShouldShow() then
+				if not headingAdded then
+					candidate.searchHeading = candidate.searchHeading or CreateSettingsListSectionHeaderInitializer(candidate.name)
+					table.insert(results, candidate.searchHeading)
+					headingAdded = true
+				end
+				table.insert(results, initializer)
+			end
+		end
+	end
+	return #results > 0 and results or { page.noResults }
+end
+
+local function ShowRows(page, rows)
+	page.rows = rows
+	page.list:Display(rows)
+	page.list.ScrollBox:ScrollToBegin()
+end
+
+local function OpenPage(name, parent)
+	local canvas = CreateFrame("Frame")
+	canvas:Hide()
+	local page = { name = name, layout = CreateVerticalLayout(), searchLabels = {} }
+	table.insert(pages, page)
+	canvas:SetScript("OnShow", function()
+		visiblePage = page
+		if not page.list then
+			local list = CreateFrame("Frame", nil, canvas, "SettingsListTemplate")
+			list:SetAllPoints(canvas)
+			list.Header.Title:SetText(name)
+			list.Header.DefaultsButton:Hide()
+			local search = CreateFrame("EditBox", nil, list.Header, "SearchBoxTemplate")
+			search:SetSize(245, 22)
+			search:SetPoint("RIGHT", list.Header, "RIGHT", -36, 0)
+			search:SetAutoFocus(false)
+			search:SetMaxLetters(64)
+			search.Instructions:SetText(L.SETTINGS_SEARCH)
+			page.list, page.search = list, search
+			page.noResults = CreateSettingsListSectionHeaderInitializer(L.SETTINGS_SEARCH_EMPTY)
+			search:HookScript("OnTextChanged", function()
+				ShowRows(page, PageRows(page))
+			end)
+		end
+		ShowRows(page, PageRows(page))
+	end)
+	canvas:SetScript("OnHide", function()
+		if visiblePage == page then
+			visiblePage = nil
+		end
+		if page.search then
+			page.search:ClearFocus()
+			page.list:Display({})
+		end
+	end)
+	if parent then
+		category = Settings.RegisterCanvasLayoutSubcategory(parent, canvas, name)
+	else
+		category = Settings.RegisterCanvasLayoutCategory(canvas, name)
+	end
+	layout = page.layout
+end
+
+local function SameRows(before, after)
+	if #before ~= #after then
+		return false
+	end
+	for index, row in ipairs(before) do
+		if row ~= after[index] then
+			return false
+		end
+	end
+	return true
+end
+
+local repairQueued = false
+local function QueuePageRepair()
+	if not visiblePage or repairQueued then
+		return
+	end
+	repairQueued = true
+	C_Timer.After(0, function()
+		repairQueued = false
+		local page = visiblePage
+		if not page then
+			return
+		end
+		local rows = PageRows(page)
+		if rows == page.layout:GetInitializers() then
+			page.list:RepairDisplay(page.layout)
+		elseif not SameRows(page.rows, rows) then
+			ShowRows(page, rows)
+		end
+	end)
 end
 
 ------------------------------------------------------------------------
@@ -105,6 +226,12 @@ local function InPart(initializer, extra)
 		end
 	end
 	return initializer
+end
+
+local function AddControl(initializer, label, extra)
+	layout:AddInitializer(initializer)
+	pages[#pages].searchLabels[initializer] = SearchText(label)
+	return InPart(initializer, extra)
 end
 
 local mainKeysRef -- set by Page: where the main block's keys go
@@ -207,7 +334,7 @@ local function Checkbox(key, label, tooltip, extra)
 			ns.Set(key, value and true or false)
 		end)
 	Track(key)
-	return InPart(Settings.CreateCheckbox(category, setting, tooltip), extra)
+	return AddControl(Settings.CreateCheckboxInitializer(setting, nil, tooltip), label, extra)
 end
 
 -- a game option the addon leaves alone until it is changed here: shows what the game has meanwhile
@@ -224,7 +351,7 @@ local function GameCheckbox(key, label, tooltip, extra)
 			ns.Set(key, value and true or false)
 		end)
 	Track(key)
-	return InPart(Settings.CreateCheckbox(category, setting, tooltip), extra)
+	return AddControl(Settings.CreateCheckboxInitializer(setting, nil, tooltip), label, extra)
 end
 
 local function Slider(key, label, tooltip, minValue, maxValue, step, format, extra)
@@ -245,7 +372,7 @@ local function Slider(key, label, tooltip, minValue, maxValue, step, format, ext
 		return tostring(math.floor(value + 0.5))
 	end)
 	Track(key)
-	return InPart(Settings.CreateSlider(category, setting, options, tooltip), extra)
+	return AddControl(Settings.CreateSliderInitializer(setting, options, tooltip), label, extra)
 end
 
 -- a game number the addon leaves alone until it is changed here: shows what the game has meanwhile
@@ -264,7 +391,7 @@ local function GameSlider(key, label, tooltip, minValue, maxValue, step, format)
 	local options = Settings.CreateSliderOptions(minValue, maxValue, step)
 	options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, format)
 	Track(key)
-	return InPart(Settings.CreateSlider(category, setting, options, tooltip))
+	return AddControl(Settings.CreateSliderInitializer(setting, options, tooltip), label)
 end
 
 -- returns the initializer and the setting
@@ -287,12 +414,12 @@ local function Dropdown(key, label, tooltip, entries, extra, getValue, setValue,
 	if not getValue then
 		Track(key)
 	end
-	return InPart(Settings.CreateDropdown(category, setting, GetOptions, tooltip), extra), setting
+	return AddControl(Settings.CreateDropdownInitializer(setting, GetOptions, tooltip), label, extra), setting
 end
 
 -- a colour (stored as "AARRGGBB", the way the game's colour swatch gives it)
 local function ColorSwatch(key, label, tooltip, extra)
-	if not Settings.CreateColorSwatch then
+	if not Settings.CreateColorSwatchInitializer then
 		return nil -- an older client without colour swatches in the settings
 	end
 	local setting = Register(key, Settings.VarType.String, label,
@@ -305,13 +432,12 @@ local function ColorSwatch(key, label, tooltip, extra)
 			end
 		end)
 	Track(key)
-	return InPart(Settings.CreateColorSwatch(category, setting, tooltip), extra)
+	return AddControl(Settings.CreateColorSwatchInitializer(setting, nil, tooltip), label, extra)
 end
 
 local function Button(label, buttonText, onClick, tooltip)
-	local initializer = CreateSettingsButtonInitializer(label, buttonText, onClick, tooltip, true)
-	layout:AddInitializer(initializer)
-	return InPart(initializer)
+	local initializer = CreateSettingsButtonInitializer(label, buttonText, onClick, tooltip, false)
+	return AddControl(initializer, label)
 end
 
 -- size, opacity, offsets (and place for the small second line) of an appearance element;
@@ -356,7 +482,7 @@ local SKETCH_TEMPLATE = "ForeverPlatesPlusPreviewTemplate"
 local mainKeys -- keys of the current page's main block, for "Reset main"
 
 local function Page(name, about)
-	category, layout = Settings.RegisterVerticalLayoutSubcategory(mainCategory, name)
+	OpenPage(name, mainCategory)
 	pageKind, partKey, pageGate = nil, nil, nil
 	mainKeys = {}
 	mainKeysRef = mainKeys
@@ -428,6 +554,7 @@ local function Sketch(kind, parts, sectionTitle, sketchTitle, partLabel)
 	local function SetSelected(value)
 		ns.db.parts = ns.db.parts or {}
 		ns.db.parts[kind] = value
+		QueuePageRepair()
 		if ns.RefreshLookPreview then
 			ns.RefreshLookPreview()
 		end
@@ -541,8 +668,8 @@ local function SetUpPopups()
 end
 
 local function BuildMain()
-	mainCategory, layout = Settings.RegisterVerticalLayoutCategory(L.ADDON)
-	category = mainCategory
+	OpenPage(L.ADDON)
+	mainCategory = category
 	pageKind, partKey, mainKeys, mainKeysRef = nil, nil, nil, nil
 	Description(L.ABOUT_MAIN)
 
@@ -1017,6 +1144,7 @@ function ns.OnSettingsRefreshed()
 	if ns.RefreshLookPreview then
 		ns.RefreshLookPreview()
 	end
+	QueuePageRepair()
 end
 
 function ns.OpenOptions()
