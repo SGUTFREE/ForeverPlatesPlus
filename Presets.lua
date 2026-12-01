@@ -59,8 +59,12 @@ ns.BASE = {
 	["cast.timer"]            = true,   -- time left next to enemy cast bars
 	["cast.interruptReady"]   = true,   -- grey enemy cast bar while your interrupt is on cooldown
 	["native.threat"]         = "progressive", -- none | progressive | flash | bar
-	["threat.warn"]           = true,   -- early aggro warning (glow grows before you pull)
-	["threat.warnFrom"]       = 70,     -- start at this % of the threat that pulls the mob
+	["threat.warn"]           = true,
+	["threat.role"]           = "auto", -- auto | tank | other
+	["threat.style"]          = "wave", -- wave | marker | both
+	["threat.palette"]        = "classic",
+	["threat.markerSide"]     = "right",
+	["threat.waveHeight"]     = 10,
 	["threat.warnPulse"]     = true,  -- the early warning glow pulses so it catches the eye
 
 	-- game aura rows; game debuffs are replaced by our "My debuffs" row

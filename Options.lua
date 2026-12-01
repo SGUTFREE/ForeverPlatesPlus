@@ -972,8 +972,29 @@ end
 local function BuildAggro()
 	Page(L.PAGE_AGGRO, L.ABOUT_AGGRO)
 	Checkbox("threat.warn", L.THREAT_WARN, L.THREAT_WARN_TT)
-	Slider("threat.warnFrom", L.THREAT_WARN_FROM, L.THREAT_WARN_FROM_TT, 30, 95, 5, Percent, Is("threat.warn"))
-	Checkbox("threat.warnPulse", L.THREAT_PULSE, L.THREAT_PULSE_TT, Is("threat.warn"))
+	local enabled = Is("threat.warn")
+	Dropdown("threat.role", L.THREAT_ROLE, L.THREAT_ROLE_TT, {
+		{ "auto", L.THREAT_ROLE_AUTO }, { "other", L.THREAT_ROLE_OTHER }, { "tank", L.THREAT_ROLE_TANK },
+	}, enabled)
+	Dropdown("threat.style", L.THREAT_STYLE, L.THREAT_STYLE_TT, {
+		{ "wave", L.THREAT_STYLE_WAVE }, { "marker", L.THREAT_STYLE_MARKER }, { "both", L.THREAT_STYLE_BOTH },
+	}, enabled)
+	Dropdown("threat.palette", L.THREAT_PALETTE, L.THREAT_PALETTE_TT, {
+		{ "classic", L.THREAT_PALETTE_CLASSIC }, { "bright", L.THREAT_PALETTE_BRIGHT },
+		{ "ice", L.THREAT_PALETTE_ICE }, { "light", L.THREAT_PALETTE_LIGHT },
+	}, enabled)
+	Dropdown("threat.markerSide", L.THREAT_POSITION, L.THREAT_POSITION_TT, {
+		{ "right", L.THREAT_RIGHT }, { "left", L.THREAT_LEFT },
+	}, function()
+		return enabled() and ns.Get("threat.style") ~= "wave"
+	end)
+	local function WaveOn()
+		return enabled() and ns.Get("threat.style") ~= "marker"
+	end
+	Slider("threat.waveHeight", L.THREAT_WAVE_HEIGHT, nil, 4, 20, 1, function(value)
+		return L.PIXELS:format(math.floor(value + 0.5))
+	end, WaveOn)
+	Checkbox("threat.warnPulse", L.THREAT_PULSE, L.THREAT_PULSE_TT, WaveOn)
 	Picture("aggro", L.SKETCH_TITLE_AGGRO)
 	Header(L.SECTION_GAME_AGGRO)
 	Dropdown("native.threat", L.THREAT, L.THREAT_TT, {
@@ -981,7 +1002,9 @@ local function BuildAggro()
 		{ "progressive", L.THREAT_PROGRESSIVE },
 		{ "flash", L.THREAT_FLASH },
 		{ "bar", L.THREAT_BAR },
-	})
+	}, function()
+		return not (ns.Get("native.manage") and enabled() and ns.Get("threat.style") == "marker")
+	end)
 	MainResetButton()
 end
 

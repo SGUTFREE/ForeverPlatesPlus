@@ -26,10 +26,8 @@ local SAMPLE_COLOR = {
 
 -- Sketch kinds: one per page sketch. The Buffs & debuffs and Cast pages draw the enemy (or ally) plate
 -- again with only their own parts to click.
-local BASE_KIND = { enemy = "enemy", enemyAuras = "enemy", cast = "enemy", aggro = "enemy", ally = "ally", allyAuras = "ally", pet = "pet", frames = "frames" }
-ns.SKETCH_HEIGHT = { enemy = 200, enemyAuras = 200, cast = 200, aggro = 200, ally = 150, allyAuras = 150, pet = 124, frames = 156 }
--- sketches only to look at (no parts to click): their hint is HINT_<kind>
-local PICTURE = { aggro = true }
+local BASE_KIND = { enemy = "enemy", enemyAuras = "enemy", cast = "enemy", ally = "ally", allyAuras = "ally", pet = "pet", frames = "frames" }
+ns.SKETCH_HEIGHT = { enemy = 200, enemyAuras = 200, cast = 200, aggro = 218, ally = 150, allyAuras = 150, pet = 124, frames = 156 }
 
 -- sketch region -> part of the page (the regions are built in Build)
 local REGIONS = {
@@ -221,33 +219,7 @@ local function BuildEnemy(canvas, parts, text)
 	local bar = NewBar(canvas, BAR_WIDTH, BAR_HEIGHT, { 0.8, 0.1, 0.1 }, 0.7)
 	bar:SetPoint("TOPLEFT", canvas, "TOPLEFT", BAR_X, -84)
 	parts.bar = bar
-	-- the early aggro warning as the game draws it: a glow along the top of the bar, pulsing like the
-	-- real one (its settings are in the page's main block, so it is not a part to click)
-	local aggro = bar:CreateTexture(nil, "OVERLAY")
-	aggro:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, -2)
-	aggro:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, -2)
-	aggro:SetHeight(8)
-	local atlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("UI-HUD-Nameplates-Aggro-Flare")
-	if atlas and aggro.SetAtlas then
-		aggro:SetAtlas("UI-HUD-Nameplates-Aggro-Flare")
-		if aggro.SetBlendMode then
-			aggro:SetBlendMode("ADD")
-		end
-		aggro:SetVertexColor(1, 0.82, 0.25, 1)
-	else
-		aggro:SetHeight(3)
-		aggro:SetColorTexture(1, 0.82, 0.25, 0.9)
-	end
-	local pulse = aggro.CreateAnimationGroup and aggro:CreateAnimationGroup()
-	local fade = pulse and pulse.CreateAnimation and pulse:CreateAnimation("Alpha")
-	if fade then
-		pulse:SetLooping("BOUNCE")
-		fade:SetFromAlpha(1)
-		fade:SetToAlpha(0.35)
-		fade:SetDuration(0.7)
-		parts.aggroPulse = pulse
-	end
-	parts.aggro = aggro
+	parts.threat = { parent = bar, anchor = bar }
 	local killzone = bar:CreateTexture(nil, "OVERLAY")
 	killzone:SetPoint("TOPLEFT", bar, "TOPLEFT", BAR_WIDTH * 0.3, 0)
 	killzone:SetSize(2, BAR_HEIGHT)
@@ -289,6 +261,7 @@ local function BuildEnemy(canvas, parts, text)
 		questIcon:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
 	end
 	parts.quest = quest
+	parts.threat.icons = { parts.purge, parts.mine, parts.gameDebuffs, parts.gameBuffs, parts.gameCC, quest }
 end
 
 local function BuildAlly(canvas, parts, text)
@@ -354,7 +327,30 @@ local function BuildFrames(canvas, parts)
 	parts.numbers = numbers
 end
 
-local BUILDERS = { enemy = BuildEnemy, ally = BuildAlly, pet = BuildPet, frames = BuildFrames }
+local function BuildAggro(canvas, parts)
+	for index = 1, 4 do
+		local row = CreateFrame("Frame", nil, canvas)
+		row:SetSize(495, 30)
+		row:SetPoint("TOPLEFT", 14, -8 - (index - 1) * 34)
+		local bar = NewBar(row, 146, BAR_HEIGHT, { 0.64, 0.13, 0.12 }, 0.76)
+		bar:SetPoint("BOTTOMLEFT", 42, 6)
+		local label = NewText(row, "", { "GameFontHighlight", "GameFontNormal" })
+		label:SetPoint("LEFT", bar, "RIGHT", 48, 0)
+		local example = { parent = row, anchor = bar, label = label }
+		if index == 2 or index == 3 then
+			local buff = NewRow(row, { { "Interface\\Icons\\Spell_Holy_InnerFire", GREY } })
+			local control = NewRow(row, { { "Interface\\Icons\\Spell_Nature_Polymorph", GREY } })
+			SizeRow(buff, 14)
+			SizeRow(control, 14)
+			buff:SetPoint("RIGHT", bar, "LEFT", -5, 0)
+			control:SetPoint("LEFT", bar, "RIGHT", 5, 0)
+			example.icons = { buff, control }
+		end
+		parts[index] = example
+	end
+end
+
+local BUILDERS = { enemy = BuildEnemy, ally = BuildAlly, pet = BuildPet, frames = BuildFrames, aggro = BuildAggro }
 
 local function BuildKind(self, kind)
 	local sketch = { kind = kind, parts = {}, buttons = {} }
@@ -523,19 +519,6 @@ local function DrawEnemy(parts)
 	PlaceText(parts.health, "enemyHealth", Faint("enemy", "health"), "RIGHT", parts.bar, "RIGHT", -4, 0)
 	PlaceText(parts.castText, "castText", Faint("enemy", "castText"), "LEFT", parts.castIcon, "RIGHT", 2, 0)
 	PlaceText(parts.castTimer, "castTimer", Faint("enemy", "castTimer"), "LEFT", parts.cast, "RIGHT", 3, 0)
-	-- the warning glow: pulsing like in the game, faint when the warning is off
-	local warnOn = ns.Get("threat.warn") and true or false
-	local pulse = parts.aggroPulse
-	if pulse then
-		if warnOn and ns.Get("threat.warnPulse") then
-			if not pulse:IsPlaying() then
-				pulse:Play()
-			end
-		elseif pulse:IsPlaying() then
-			pulse:Stop()
-		end
-	end
-	parts.aggro:SetAlpha(warnOn and 1 or OFF_ALPHA)
 	local r, g, b = ns.HexToRGB(ns.Get("killzone.rgb"))
 	local markAlpha = (tonumber(ns.Get("killzone.alpha")) or 85) / 100
 	parts.killzone:SetColorTexture(r, g, b, 1)
@@ -566,6 +549,9 @@ local function DrawEnemy(parts)
 	else
 		PlaceIcons(parts.gameBuffs, "gameBuffs", ICON_SIZE.game, Faint("enemy", "gameBuffs"), "RIGHT", parts.bar, "LEFT", -5, 0)
 	end
+	local tank, threshold = ns.ThreatIsTank(), ns.THREAT_EARLY_THRESHOLD
+	ns.DrawThreatDisplay(parts.threat, ns.Get("threat.warn") and ns.Get("plates.enemies"),
+		tank, tank and 2 or 0, (threshold + 100) / 2)
 end
 
 local function DrawAlly(parts)
@@ -621,13 +607,47 @@ end
 
 local DRAW = { enemy = DrawEnemy, ally = DrawAlly, pet = DrawPet, frames = DrawFrames }
 
+local TANK_EXAMPLES = {
+	{ 3, "THREAT_SAMPLE_HOLDING" }, { 2, "THREAT_SAMPLE_CONTESTED" }, { 1, "THREAT_SAMPLE_LOST" },
+}
+local OTHER_EXAMPLES = {
+	{ 0, "THREAT_SAMPLE_SAFE" }, { 0, "THREAT_SAMPLE_EARLY" },
+	{ 1, "THREAT_SAMPLE_CLOSE" }, { 2, "THREAT_SAMPLE_PULLED" },
+}
+
+local function DrawAggro(sketch)
+	local tank, threshold = ns.ThreatIsTank(), ns.THREAT_EARLY_THRESHOLD
+	local enabled = ns.Get("threat.warn") and ns.Get("plates.enemies")
+	local examples = tank and TANK_EXAMPLES or OTHER_EXAMPLES
+	for index, row in ipairs(sketch.parts) do
+		local example = examples[index]
+		row.parent:SetShown(example ~= nil)
+		if example then
+			local label = example[2]
+			if label == "THREAT_SAMPLE_SAFE" and ns.Get("threat.style") ~= "wave" then
+				label = "THREAT_SAMPLE_SAFE_MARKER"
+			end
+			row.label:SetText(L[label])
+			local percent = index == 1 and threshold - 1 or (threshold + 100) / 2
+			ns.DrawThreatDisplay(row, enabled, tank, example[1], percent, true)
+		else
+			ns.DrawThreatDisplay(row, false)
+		end
+	end
+	if not enabled then
+		sketch.hint:SetText(L.THREAT_PREVIEW_OFF)
+	else
+		sketch.hint:SetText(tank and L.THREAT_PREVIEW_TANK or L.THREAT_PREVIEW_OTHER)
+	end
+end
+
 local function Draw(sketch)
-	local base = BASE_KIND[sketch.kind] or sketch.kind
-	DRAW[base](sketch.parts)
-	if PICTURE[sketch.kind] then
-		sketch.hint:SetText(L["HINT_" .. sketch.kind] or "")
+	if sketch.kind == "aggro" then
+		DrawAggro(sketch)
 		return
 	end
+	local base = BASE_KIND[sketch.kind] or sketch.kind
+	DRAW[base](sketch.parts)
 	local selected = ns.GetPart and ns.GetPart(sketch.kind) or "plate"
 	for _, button in ipairs(sketch.buttons) do
 		button.selected:SetShown(button.part == selected)
@@ -679,9 +699,18 @@ function ns.SetUpPreviewMixin()
 		title:ClearAllPoints()
 		title:SetPoint("TOPLEFT", 7, -6)
 		local data = initializer.data or {}
-		local ok, err = pcall(Show, self, data.kind or "enemy")
+		local kind = data.kind or "enemy"
+		local ok, err = pcall(Show, self, kind)
 		if not ok then
 			geterrorhandler()("ForeverPlatesPlus sketch: " .. tostring(err))
+		elseif kind == "aggro" or BASE_KIND[kind] == "enemy" or kind == "enemy" then
+			-- The settings list can initialize a still-hidden row. Measure its
+			-- icons again once the scroll box has shown and positioned it.
+			C_Timer.After(0, function()
+				if self.fpKind == kind and self:IsVisible() then
+					ns.RefreshLookPreview()
+				end
+			end)
 		end
 	end
 	return true

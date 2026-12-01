@@ -130,6 +130,9 @@ local THREAT_FIELDS = {
 
 local function ApplyThreat()
 	local mode = ns.Get("native.threat")
+	if ns.Get("threat.warn") and ns.Get("threat.style") == "marker" then
+		mode = "none"
+	end
 	if mode == nil then
 		return
 	end
@@ -269,7 +272,9 @@ local function ApplyAll()
 end
 
 function M:Apply(key)
-	if key and not key:find("^native%.") and key ~= "plates.petNamesOnly" and key ~= "plates.friends" and key ~= "plates.enemies" and key ~= "auras.enabled" and key ~= "cast.enabled" and key ~= "look.friendName.color" then
+	if key and not key:find("^native%.") and key ~= "plates.petNamesOnly" and key ~= "plates.friends" and key ~= "plates.enemies"
+		and key ~= "auras.enabled" and key ~= "cast.enabled" and key ~= "look.friendName.color"
+		and key ~= "threat.style" and key ~= "threat.warn" then
 		return
 	end
 	if not ns.Get("native.manage") then

@@ -163,7 +163,9 @@ function FrameMethods:IsVisible() return self.shown end
 function FrameMethods:SetAllPoints(rel) self.points = { { "ALL", rel } } end
 function FrameMethods:SetSize(w, h) self.width, self.height = w, h end
 function FrameMethods:SetWidth(w) self.width = w end
+function FrameMethods:SetHeight(h) self.height = h end
 function FrameMethods:SetColorTexture(r, g, b, a) self.color = { r, g, b, a == nil and 1 or a } end
+function FrameMethods:SetDrawLayer(layer) self.drawLayer = layer end
 -- animation groups: only whether they play
 function FrameMethods:CreateAnimationGroup()
 	local group = { playing = false, owner = self }
@@ -187,8 +189,11 @@ function FrameMethods:CanWordWrap() if self.wordWrap == nil then return true end
 function FrameMethods:GetWidth() return self.width or 140 end
 function FrameMethods:SetAlpha(a) self.alpha = a end
 function FrameMethods:GetCenter() return 100, 100 end
-function FrameMethods:GetEffectiveScale() return 1 end
+function FrameMethods:GetEffectiveScale() return self.effectiveScale or 1 end
+function FrameMethods:GetRect() return unpack(self.rect or {}) end
 function FrameMethods:CreateTexture() return NewObject("Texture", self) end
+function FrameMethods:CreateMaskTexture() return NewObject("MaskTexture", self) end
+function FrameMethods:AddMaskTexture(mask) self.mask = mask end
 function FrameMethods:CreateFontString(_, _, template) local fs = NewObject("FontString", self); fs.template = template; return fs end
 function FrameMethods:SetTextHeight(h) assert(type(h) == "number", "SetTextHeight needs a number"); self.textHeight = h end
 function FrameMethods:SetStatusBarTexture(t) self.barTexture = NewObject("Texture", self) end
@@ -395,7 +400,8 @@ function FrameMethods:SetFont(f, size, flags) self.font, self.fontSize = f, size
 function FrameMethods:GetScript(name) return self.scripts[name] end
 -- the game's name update: colours a friendly NPC name green
 function CompactUnitFrame_UpdateName(frame) frame.name:SetVertexColor(0, 1, 0) end
-function UnitIsUnit(a, b) return a == b end
+UNIT_ALIASES = {}
+function UnitIsUnit(a, b) return (UNIT_ALIASES[a] or a) == (UNIT_ALIASES[b] or b) end
 function FrameMethods:SetStatusBarColor(r, g, b, a) self.barColor = { r, g, b, a } end
 function FrameMethods:SetTextScale(v) self.textScale = v end
 function FrameMethods:SetTextColor(r, g, b) self.textColor = { r, g, b } end
@@ -415,10 +421,16 @@ IN_GROUP, PLAYER_ROLE = false, "NONE"
 function IsInGroup() return IN_GROUP end
 function UnitGroupRolesAssigned() return PLAYER_ROLE end
 THREAT = {} -- unit -> scaled percentage (nil = not on its threat list)
+THREAT_STATUS, THREAT_LEAD, THREAT_DETAILS = {}, {}, {}
+function UnitThreatSituation(_, u)
+	if THREAT_STATUS[u] ~= nil then return THREAT_STATUS[u] end
+	if THREAT[u] ~= nil then return 0 end
+end
+function UnitThreatLeadSituation(_, u) return THREAT_LEAD[u] end
 function UnitDetailedThreatSituation(_, u)
 	local t = THREAT[u]
 	if t == nil then return end
-	return false, 0, t, t, 1000
+	return false, THREAT_DETAILS[u] or UnitThreatSituation("player", u), t, t, 1000
 end
 C_Texture = { GetAtlasInfo = function(name) if name == "UI-HUD-Nameplates-Aggro-Flare" then return { width = 64, height = 10 } end end }
 
@@ -427,6 +439,7 @@ function MakePlate(unit)
 	local plate = NewObject("NamePlate")
 	local uf = NewObject("UnitFrame", plate)
 	uf.HealthBarsContainer = NewObject("Frame", uf)
+	uf.HealthBarsContainer.rect = { 100, 100, 100, 12 }
 	uf.HealthBarsContainer.healthBar = NewObject("StatusBar", uf.HealthBarsContainer)
 	uf.name = NewObject("FontString", uf)
 	local hb = uf.HealthBarsContainer.healthBar

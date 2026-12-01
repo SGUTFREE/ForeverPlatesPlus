@@ -116,7 +116,7 @@ search_box = settings_list.Header.search
 def visible_settings():
     return {row.setting.variable for row in settings_list.visibleRows.values() if row.setting is not None}
 check(preset_setting.variable in visible_settings(), "main canvas displays the addon settings")
-search_box.SetText(search_box, "ПУЛЬСИРОВАТЬ")
+search_box.SetText(search_box, "ПУЛЬСАЦИЯ")
 pulse = S["FOREVERPLATESPLUS_THREAT_WARNPULSE"].variable
 check(visible_settings() == {pulse}, "addon search finds a setting on another page in uppercase Russian")
 ns.Set("threat.warn", False)
@@ -425,17 +425,25 @@ check(G.SETTINGS["FOREVERPLATESPLUS_HEALTH_FORMAT"] is not None and G.SETTINGS["
 check(G.ABBREV_CONFIGS > 0, "abbreviation config accepted (valid breakpoints)")
 
 # early aggro warning
-thr = L.eval("""function(unit)
+threat_widget = L.eval("""function(unit, role)
   local uf = PLATES[unit].UnitFrame
-  for _, f in ipairs(ALL_FRAMES) do if f.fpRole == "threat" and rawequal(f.parent, uf) then return f end end
+  for _, f in ipairs(ALL_FRAMES) do if f.fpRole == role and rawequal(f.parent, uf) then return f end end
 end""")
+thr = lambda unit: threat_widget(unit, "threat")
 L.execute("THREAT.nameplate1 = 80")
 G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
 check(thr("nameplate1") is None, "solo: no aggro warning (like the game)")
 G.IN_GROUP = True
 G.FireEvent("GROUP_ROSTER_UPDATE")
 t1 = thr("nameplate1")
-check(t1 is not None and t1.shown and t1.min == 70 and t1.max == 100 and t1.value == 80, "in a group: glow range 70..100, threat 80% -> a third lit")
+check(t1 is not None and t1.shown and t1.min == 0 and t1.max == 100 and t1.value == 100
+      and t1.barColor[2] == 0x88 / 255, "early threat uses a full-width gold wave")
+L.execute("THREAT.nameplate1 = 69")
+G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+check(not t1.shown, "the wave stays hidden below the fixed early threshold")
+L.execute("THREAT.nameplate1 = 70")
+G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+check(t1.shown and t1.value == 100, "the wave lights at the threshold")
 check(t1.fpPulse is not None and t1.fpPulse.playing, "the warning glow pulses")
 ns.Set("threat.warnPulse", False)
 check(not t1.fpPulse.playing and t1.shown, "pulse off: a steady glow")
@@ -443,24 +451,167 @@ ns.Set("threat.warnPulse", True)
 check(t1.fpPulse.playing, "pulse on again")
 L.execute("THREAT.nameplate1 = SECRET_VALUE")
 G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
-check(G.issecretvalue(t1.value) and t1.shown, "secret threat goes straight to the bar")
+check(G.issecretvalue(t1.value) and t1.shown and t1.max == 70 and t1.max - t1.min < 0.002,
+      "secret threat goes straight to a near-binary fill around the threshold")
 L.execute("THREAT.nameplate1 = nil")
 G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
 check(not t1.shown, "not on the mob's threat list: hidden")
 L.execute("THREAT.nameplate1 = 90; THREAT.nameplate3 = 90")
 G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1"); G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate3")
 check(t1.shown and thr("nameplate3") is None, "allies never get it")
-ns.Set("threat.warnFrom", 50)
-check(t1.min == 50, "threshold setting applied")
+check(t1.height == 10, "wave uses its default height")
+ns.Set("threat.waveHeight", 16)
+check(t1.height == 16 and t1.value == 100, "wave height changes without affecting width")
 G.PLAYER_ROLE = "TANK"; G.FireEvent("PLAYER_ROLES_ASSIGNED")
-check(not t1.shown, "tank: no early warning")
+check(t1.shown and t1.value == 100 and not t1.fpPulse.playing, "tank: steady danger signal when the mob is on someone else")
+L.execute("THREAT_STATUS.nameplate1 = 3; THREAT_LEAD.nameplate1 = 1")
+G.FireEvent("UNIT_THREAT_SITUATION_UPDATE", "player")
+check(t1.shown and t1.fpPulse.playing, "tank: warning when the game reports a small lead")
+L.execute("THREAT_LEAD.nameplate1 = 0")
+G.FireEvent("UNIT_THREAT_SITUATION_UPDATE", "player")
+check(t1.shown and not t1.fpPulse.playing, "tank: steady secure signal when holding a lead")
 G.PLAYER_ROLE = "HEALER"; G.FireEvent("PLAYER_ROLES_ASSIGNED")
-check(t1.shown, "healer: shown")
+check(t1.shown and t1.min == 0 and not t1.fpPulse.playing, "healer: holding aggro shows a steady danger signal")
+L.execute("THREAT_STATUS.nameplate1 = nil")
+ns.Set("threat.style", "marker")
+marker = threat_widget("nameplate1", "threatMarker")
+check(not any(bit("nameplateThreatDisplay", i) for i in range(1, 4)),
+      "spark-only style turns off the game's own glow and flash")
+ns.Set("native.threat", "flash")
+check(not bit("nameplateThreatDisplay", 2), "the saved WoW flash is suspended in spark-only style")
+check(not t1.shown and marker.shown and marker.points[1][1] == "LEFT"
+      and marker.points[1][3] == "RIGHT" and marker.points[1][4] == 5 and marker.points[1][5] == 0
+      and marker.barTexture.mask.kind == "MaskTexture" and marker.width == marker.height == 10,
+      "spark centered at the right edge, with the wave hidden")
+tick_plate_layout = L.eval("""function()
+  for _, frame in ipairs(ALL_FRAMES) do
+    if frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame, 0.15) end
+  end
+end""")
+L.execute("""local auras = PLATES.nameplate1.UnitFrame.AurasFrame
+auras.CrowdControlListFrame.rect = {102.5, 50, 9, 8}
+auras.CrowdControlListFrame.effectiveScale = 2
+auras.DebuffListFrame.rect = {200, 125, 80, 16}""")
+tick_plate_layout()
+check(marker.points[1][4] == 28 and marker.points[1][5] == 0,
+      "scaled control icons move the spark outward, while debuffs above it leave the lane free")
+L.execute("PLATES.nameplate1.UnitFrame.AurasFrame.CrowdControlListFrame:Hide()")
+tick_plate_layout()
+check(marker.points[1][4] == 5, "spark returns to the edge when the control icons disappear")
+ns.Set("threat.markerSide", "left")
+check(marker.points[1][1] == "RIGHT" and marker.points[1][3] == "LEFT"
+      and marker.points[1][4] == -5 and marker.points[1][5] == 0, "left-side spark stays level with the bar")
+L.execute("PLATES.nameplate1.UnitFrame.AurasFrame.BuffListFrame.rect = {65, 99, 28, 16}")
+tick_plate_layout()
+check(marker.points[1][4] == -40 and marker.points[1][5] == 0, "left-side spark sits beyond the visible buffs")
+auras1 = uf("nameplate1").AurasFrame
+L.execute("PLATES.nameplate1.UnitFrame.AurasFrame.BuffListFrame.rect = {SECRET_VALUE, 99, 28, 16}")
+tick_plate_layout()
+check(marker.shown and G.rawequal(marker.points[1][2], auras1.BuffListFrame) and marker.points[1][4] == -5,
+      "protected icon coordinates keep the spark visible using the outside edge of the buff row")
+L.execute("PLATES.nameplate1.UnitFrame.AurasFrame.BuffListFrame.rect = nil")
+tick_plate_layout()
+check(marker.shown and G.rawequal(marker.points[1][2], uf("nameplate1").HealthBarsContainer)
+      and marker.points[1][4] == -5, "spark resumes its usual position when the icon space clears")
+L.execute("PLATES.nameplate1.UnitFrame.HealthBarsContainer.rect = {SECRET_VALUE, 100, 100, 12}")
+tick_plate_layout()
+check(marker.shown and G.rawequal(marker.points[1][2], auras1.BuffListFrame),
+      "protected health bar coordinates keep the spark anchored")
+L.execute('PLATES.nameplate1.UnitFrame.HealthBarsContainer.GetRect = function() error("restricted geometry") end')
+tick_plate_layout()
+check(marker.shown and G.rawequal(marker.points[1][2], auras1.BuffListFrame),
+      "a rejected geometry query uses the same relative anchor")
+L.execute('PLATES.nameplate1.UnitFrame.HealthBarsContainer.GetRect = nil')
+L.execute("PLATES.nameplate1.UnitFrame.HealthBarsContainer.rect = {100, 100, 100, 12}")
+tick_plate_layout()
+custom = c1.fpButtons["mine"][1]
+custom.rect = L.table(78, 100, 18, 12)
+tick_plate_layout()
+check(marker.points[1][4] == -27 and marker.points[1][5] == 0,
+      "custom debuff auras shifted to the side also leave room for the spark")
+custom.rect = None
+L.execute("THREAT.nameplate1 = 40")
+G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+check(marker.shown and marker.value == 0, "below the early threshold the marker shows only the neutral ring")
+L.execute("THREAT.nameplate1 = nil; UNITS.nameplate1.inCombat = true")
+G.FireEvent("UNIT_FLAGS", "nameplate1")
+check(marker.shown and marker.value == 0, "a mob in combat gets a neutral ring even without threat data")
+L.execute('UNIT_ALIASES.target = "nameplate1"; THREAT.target = 90')
+G.FireEvent("PLAYER_TARGET_CHANGED")
+check(marker.shown and marker.value == 100 and marker.barColor[2] == 0x88 / 255,
+      "a matching target provides percentage when the nameplate cannot")
+L.execute('UNIT_ALIASES.target = "nameplate3"')
+G.FireEvent("PLAYER_TARGET_CHANGED")
+check(marker.shown and marker.value == 0, "the threat from another target is never used for this mob")
+L.execute("UNIT_ALIASES.target = nil; THREAT.target = nil; UNITS.nameplate1.inCombat = nil")
+G.FireEvent("UNIT_FLAGS", "nameplate1")
+check(not marker.shown, "the neutral marker clears when the mob is idle and threat data is unavailable")
+L.execute("THREAT_STATUS.nameplate1 = 1; THREAT.nameplate1 = 60")
+G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+check(marker.shown and marker.barColor[2] == 0x8F / 255 and marker.value == 100,
+      "a confirmed high-threat state lights the spark in orange")
+L.execute("THREAT_DETAILS.nameplate1 = SECRET_VALUE; THREAT_STATUS.nameplate1 = 2; THREAT.nameplate1 = SECRET_VALUE")
+G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+check(marker.shown and marker.barColor[2] == 0x94 / 255 and marker.value == 100,
+      "public coarse status lights the red spark when detailed values are secret")
+L.execute("THREAT_STATUS.nameplate1 = SECRET_VALUE")
+G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+check(marker.shown and marker.barColor[2] == 0x88 / 255 and marker.max == 70 and G.issecretvalue(marker.value),
+      "protected state and percentage can draw the yellow spark without comparing secrets")
+check(marker.statusMiddle.min == 0 and marker.statusMiddle.max == 1
+      and marker.statusTop.min == 1 and marker.statusTop.max == 2
+      and G.issecretvalue(marker.statusTop.value), "protected status also draws the orange and red steps")
+L.execute("THREAT.nameplate1 = nil")
+G.FireEvent("UNIT_THREAT_LIST_UPDATE", "nameplate1")
+check(marker.shown and marker.value == 0 and G.issecretvalue(marker.statusTop.value),
+      "spark can show protected threat states without a percentage")
+G.PLAYER_ROLE = "TANK"
+G.FireEvent("PLAYER_ROLES_ASSIGNED")
+check(marker.shown and marker.value == 100 and marker.statusMiddle.min == 1
+      and marker.statusMiddle.max == 2 and marker.statusTop.max == 3 and G.issecretvalue(marker.statusTop.value),
+      "tank spark passes protected status through the game bars")
+G.PLAYER_ROLE = "HEALER"
+L.execute("THREAT_DETAILS.nameplate1 = nil; THREAT_STATUS.nameplate1 = nil; THREAT.nameplate1 = 90")
+G.IN_COMBAT = True
+ns.Set("threat.style", "both")
+check(not bit("nameplateThreatDisplay", 2), "native glow changes wait for the end of combat")
+G.IN_COMBAT = False
+G.FireEvent("PLAYER_REGEN_ENABLED")
+check(bit("nameplateThreatDisplay", 2), "changing away from spark-only restores the saved WoW flash")
+ns.Set("native.threat", "progressive")
+G.FireEvent("PLAYER_REGEN_DISABLED")
+check(t1.shown and marker.shown and marker.value == t1.value == 100
+      and not marker.statusMiddle.shown and not marker.statusTop.shown,
+      "combined style shows a full wave and a full spark")
+def luminance(color):
+    channels = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in color[:3]]
+    return sum(weight * channel for weight, channel in zip((0.2126, 0.7152, 0.0722), channels))
+
+early_colors = set()
+for palette in ("classic", "bright", "ice", "light"):
+    ns.Set("threat.palette", palette)
+    for role, statuses in (("HEALER", (0, 1, 2)), ("TANK", (3, 2, 0))):
+        G.PLAYER_ROLE = role
+        states = []
+        for status in statuses:
+            G.THREAT_STATUS["nameplate1"] = status
+            G.FireEvent("UNIT_THREAT_SITUATION_UPDATE", "player")
+            states.append(tuple(t1.barColor.values()))
+        check(all(luminance(a) < luminance(b) and a[3] < b[3] for a, b in zip(states, states[1:])),
+              f"the {palette} palette gets brighter as risk rises for {role}")
+        check(states[-1] == tuple(marker.barColor.values()), f"the {palette} palette matches both signals for {role}")
+        if role == "HEALER":
+            early_colors.add(states[0])
+check(len(early_colors) == 4, "the four palettes use distinct early colors")
+G.PLAYER_ROLE = "HEALER"
+G.THREAT_STATUS["nameplate1"] = None
+ns.Set("threat.palette", "classic")
 ns.Set("threat.warn", False)
-check(not t1.shown, "can be turned off")
-ns.Set("threat.warn", True); ns.Set("threat.warnFrom", 70)
+check(not t1.shown and not marker.shown and not t1.fpPulse.playing, "turning off the signals hides both and stops the pulse")
+ns.Set("threat.style", "wave"); ns.Set("threat.markerSide", "right"); ns.Set("threat.waveHeight", 10); ns.Set("threat.warn", True)
 G.IN_GROUP = False; G.FireEvent("GROUP_ROSTER_UPDATE")
-check(G.SETTINGS["FOREVERPLATESPLUS_THREAT_WARN"] is not None and G.SETTINGS["FOREVERPLATESPLUS_THREAT_WARNFROM"] is not None, "aggro warning settings in the panel")
+check(G.SETTINGS["FOREVERPLATESPLUS_THREAT_WARN"] is not None and G.SETTINGS["FOREVERPLATESPLUS_THREAT_WARNFROM"] is None,
+      "aggro settings keep the master switch and remove the early threshold slider")
 
 # ---- settings pages
 first = G.SETTINGS.layout.inits[1]
@@ -749,8 +900,15 @@ check(shows("FOREVERPLATESPLUS_LOOK_QUEST_SCALE") and not shows("FOREVERPLATESPL
 check(shows("FOREVERPLATESPLUS_NATIVE_THREAT") and shows("FOREVERPLATESPLUS_THREAT_WARN") and shows("FOREVERPLATESPLUS_THREAT_WARNPULSE"),
       "aggro: the game's display, the early warning and its pulse all in the main block")
 ns.Set("threat.warn", False)
-check(not shows("FOREVERPLATESPLUS_THREAT_WARNPULSE") and not shows("FOREVERPLATESPLUS_THREAT_WARNFROM"), "warning off: its threshold and pulse hidden")
+check(not shows("FOREVERPLATESPLUS_THREAT_WARNPULSE") and not shows("FOREVERPLATESPLUS_THREAT_WAVEHEIGHT"), "warning off: wave options hidden")
 ns.Set("threat.warn", True)
+check(shows("FOREVERPLATESPLUS_THREAT_STYLE") and shows("FOREVERPLATESPLUS_THREAT_WAVEHEIGHT")
+      and not shows("FOREVERPLATESPLUS_THREAT_MARKERSIDE"), "wave style shows its height and hides the spark position")
+ns.Set("threat.style", "marker"); ns.Set("threat.role", "tank")
+check(shows("FOREVERPLATESPLUS_THREAT_MARKERSIDE") and not shows("FOREVERPLATESPLUS_THREAT_WARNPULSE")
+      and not shows("FOREVERPLATESPLUS_THREAT_WAVEHEIGHT") and not shows("FOREVERPLATESPLUS_NATIVE_THREAT"),
+      "spark-only shows its position and hides wave and managed WoW glow options")
+ns.Set("threat.style", "wave"); ns.Set("threat.role", "auto")
 ns.Set("plates.enemies", False)
 check(shows("FOREVERPLATESPLUS_PLATES_ENEMIES") and not shows("FOREVERPLATESPLUS_NATIVE_STACKENEMIES") and not shows("FOREVERPLATESPLUS_LOOK_QUEST_SCALE"), "enemy plates left to the game: only the switch is listed")
 ns.Set("plates.enemies", True)
@@ -1105,7 +1263,7 @@ sketch_frame = L2.eval("function() local f = CreateFrame('Frame'); f.Title = f:C
 G2.ForeverPlatesPlusPreviewMixin.Init(sketch_frame, inits[si[0]])
 enemy_sketch = sketch_frame.fpSketches["enemy"]
 check(enemy_sketch is not None and sketch_frame.headerInit is not None and enemy_sketch.hint.text.startswith("The whole nameplate:"), "sketch drawn, the selected part explained under it: " + str(enemy_sketch.hint.text)[:60])
-check(enemy_sketch.parts.aggroPulse is not None and enemy_sketch.parts.aggroPulse.playing and not [x for x in enemy_sketch.buttons.values() if x.part == "aggro"],
+check(enemy_sketch.parts.threat.wave.fpPulse.playing and not [x for x in enemy_sketch.buttons.values() if x.part == "aggro"],
       "sketch: the early warning glows and pulses above the bar, like in the game (its settings are in the main block)")
 guild_button = [x for x in enemy_sketch.buttons.values() if x.part == "guild"]
 check(len(guild_button) == 1, "the guild is a clickable part of the enemy sketch")
@@ -1137,11 +1295,31 @@ cs_sketch = ns2.ShowSketch(sketch_frame, "cast")
 check(sorted(x.part for x in cs_sketch.buttons.values()) == ["castText", "castText", "castTimer"] and cs_sketch.hint.text.startswith("Spell name:"),
       "cast page: the bar and its name pick the name, the timer its own part")
 ag_sketch = ns2.ShowSketch(sketch_frame, "aggro")
-check(len(ag_sketch.buttons) == 0 and ag_sketch.parts.aggroPulse.playing and ag_sketch.hint.text.startswith("A yellow glow"), "aggro page: a picture of the pulsing glow, nothing to click")
+check(len(ag_sketch.buttons) == 0 and ag_sketch.parts[1].wave is None and ag_sketch.parts[2].wave.fpPulse.playing
+      and ag_sketch.parts[2].wave.value == 100 and ag_sketch.parts[4].wave.shown, "aggro preview shows a full wave for the early warning")
+check([ag_sketch.parts[i].label.text for i in range(1, 5)] == [
+    ns2.L.THREAT_SAMPLE_SAFE, ns2.L.THREAT_SAMPLE_EARLY, ns2.L.THREAT_SAMPLE_CLOSE, ns2.L.THREAT_SAMPLE_PULLED,
+], "damage and healer preview labels all four stages in order")
+check(all(" - " in ag_sketch.parts[i].label.text for i in range(1, 5)), "preview separators use the in-game font's basic glyphs")
+ns2.Set("threat.waveHeight", 18)
+check(ag_sketch.parts[2].wave.height == 18, "changing wave height also updates the preview")
+ns2.Set("threat.waveHeight", 10)
 check(G2.SETTINGS.layouts["Aggro"].inits[sketch_index("Aggro")[0]].data["kind"] == "aggro", "the picture is on the Aggro page")
 ns2.Set("threat.warn", False)
-check(not ag_sketch.parts.aggroPulse.playing and abs(ag_sketch.parts.aggro.alpha - 0.25) < 0.2, "warning off: the glow drawn faint, still")
+check(not ag_sketch.parts[2].wave.fpPulse.playing and not ag_sketch.parts[2].wave.shown, "warning off: preview stops glowing")
 ns2.Set("threat.warn", True)
+ns2.Set("threat.style", "marker")
+check(ag_sketch.parts[1].marker.shown and ag_sketch.parts[1].marker.value == 0
+      and ag_sketch.parts[1].label.text == ns2.L.THREAT_SAMPLE_SAFE_MARKER,
+      "damage and healer preview labels the neutral spark ring")
+ns2.Set("threat.role", "tank")
+check(ag_sketch.parts[1].marker.shown and not ag_sketch.parts[4].parent.shown
+      and ag_sketch.parts[3].label.text == ns2.L.THREAT_SAMPLE_LOST, "tank preview shows the spark with three tank states")
+ns2.Set("threat.palette", "ice")
+check(ag_sketch.parts[1].marker.barColor[3] == 0x93 / 255 and ag_sketch.parts[3].marker.barColor[3] == 0xE2 / 255,
+      "preview uses the chosen palette for safe and danger states")
+ns2.Set("threat.palette", "classic")
+ns2.Set("threat.style", "wave"); ns2.Set("threat.role", "auto")
 ns2.Set("auras.enabled", False)
 check("Currently off" in ns2.ShowSketch(sketch_frame, "enemyAuras").hint.text, "page switched off: the sketch says so")
 ns2.Set("auras.enabled", True)

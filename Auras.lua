@@ -286,6 +286,17 @@ function ns.ReanchorAuras(unitFrame)
 	end
 end
 
+function ns.ForEachPlateAuraButton(unitFrame, callback, context)
+	local container = containers[unitFrame]
+	if container and ns.SafeBool(container:IsVisible()) ~= false then
+		for _, buttons in pairs(container.fpButtons) do
+			for _, button in ipairs(buttons) do
+				callback(button, context)
+			end
+		end
+	end
+end
+
 -- which rows this unit gets: { purge = bool, mine = bool, dispel = bool }
 local function WantedGroups(unit)
 	local kind = ns.GetUnitKind(unit)
